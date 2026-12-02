@@ -2,6 +2,7 @@ name = "egodevnull-shortener"
 compatibility_date = "2026-12-02"
 pages_build_output_dir = "./dist"
 
-[[kv_namespaces]]
-binding = "LINKS"
-id = "ed778a2306d04ed6a6af6b03e008ef41"
+[[d1_databases]]
+binding = "DB"
+database_name = "egodevnull-links"
+database_id = "70e2d20c-b6e2-4026-9385-49a3d3046a9f"

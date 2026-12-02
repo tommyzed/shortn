@@ -1,12 +1,12 @@
 import {
   SHORT_ORIGIN,
+  d1QueryUrl,
   generateSlug,
-  kvBaseUrl,
   validateSlug,
   validateTargetUrl,
 } from "./lib/utils.js";
 
-const STORAGE_KEYS = ["accountId", "namespaceId", "apiToken"];
+const STORAGE_KEYS = ["accountId", "databaseId", "apiToken"];
 const MAX_AUTO_RETRIES = 5;
 const DELETE_CONFIRM_MS = 3000;
 
@@ -30,7 +30,7 @@ const elements = {
   linksList: document.getElementById("links-list"),
   settingsDetails: document.getElementById("settings-details"),
   accountId: document.getElementById("account-id"),
-  namespaceId: document.getElementById("namespace-id"),
+  databaseId: document.getElementById("database-id"),
   apiToken: document.getElementById("api-token"),
   saveSettingsBtn: document.getElementById("save-settings-btn"),
   testConnectionBtn: document.getElementById("test-connection-btn"),
@@ -94,41 +94,33 @@ async function getStoredCredentials() {
   const stored = await chrome.storage.local.get(STORAGE_KEYS);
   return {
     accountId: typeof stored.accountId === "string" ? stored.accountId.trim() : "",
-    namespaceId: typeof stored.namespaceId === "string" ? stored.namespaceId.trim() : "",
+    databaseId: typeof stored.databaseId === "string" ? stored.databaseId.trim() : "",
     apiToken: typeof stored.apiToken === "string" ? stored.apiToken.trim() : "",
   };
 }
 
 function hasCompleteCredentials(creds) {
-  return Boolean(creds.accountId && creds.namespaceId && creds.apiToken);
+  return Boolean(creds.accountId && creds.databaseId && creds.apiToken);
 }
 
 function readSettingsInputs() {
   return {
     accountId: elements.accountId.value.trim(),
-    namespaceId: elements.namespaceId.value.trim(),
+    databaseId: elements.databaseId.value.trim(),
     apiToken: elements.apiToken.value.trim(),
   };
 }
 
-async function extractCloudflareError(res, fallback) {
-  try {
-    const data = await res.json();
-    if (Array.isArray(data?.errors) && data.errors.length > 0) {
-      const messages = data.errors
-        .map((err) => (err?.message ? String(err.message) : ""))
-        .filter(Boolean);
-      if (messages.length > 0) {
-        return messages.join("; ");
-      }
-    }
-  } catch {
-    // Fall back to HTTP status message if response body is not JSON.
-  }
-  return `${fallback} (HTTP ${res.status})`;
-}
+async function runD1Query(creds, sql, params = [], fallback = "D1 request failed") {
+  const res = await fetch(d1QueryUrl(creds.accountId, creds.databaseId), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${creds.apiToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(params.length > 0 ? { sql, params } : { sql }),
+  });
 
-async function parseSuccessJson(res, fallback) {
   let data = null;
   try {
     data = await res.json();
@@ -136,48 +128,40 @@ async function parseSuccessJson(res, fallback) {
     throw new Error(`${fallback} (invalid JSON response, HTTP ${res.status})`);
   }
 
-  if (!res.ok || !data?.success) {
+  const statement = Array.isArray(data?.result) ? data.result[0] : null;
+  if (!res.ok || data?.success !== true || statement?.success === false) {
     const apiMessages = Array.isArray(data?.errors)
       ? data.errors.map((err) => err?.message).filter(Boolean)
       : [];
-    const detail = apiMessages.length > 0 ? apiMessages.join("; ") : `HTTP ${res.status}`;
+    const detail = apiMessages.length > 0
+      ? apiMessages.join("; ")
+      : statement?.error || `HTTP ${res.status}`;
     throw new Error(`${fallback}: ${detail}`);
   }
 
-  return data;
+  return Array.isArray(statement?.results) ? statement.results : [];
 }
 
 async function readExistingSlugValue(creds, slug) {
-  const url = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/values/${encodeURIComponent(slug)}`;
-  const res = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${creds.apiToken}`,
-    },
-  });
-
-  if (res.status === 404) {
+  const rows = await runD1Query(
+    creds,
+    "SELECT url FROM links WHERE slug = ?",
+    [slug],
+    "Collision check failed"
+  );
+  if (rows.length === 0) {
     return { exists: false, value: "" };
   }
-  if (res.status === 200) {
-    return { exists: true, value: await res.text() };
-  }
-
-  throw new Error(await extractCloudflareError(res, "Collision check failed"));
+  return { exists: true, value: String(rows[0]?.url ?? "") };
 }
 
 async function writeShortLink(creds, slug, targetUrl) {
-  const url = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/values/${encodeURIComponent(slug)}`;
-  const res = await fetch(url, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${creds.apiToken}`,
-      "Content-Type": "text/plain; charset=utf-8",
-    },
-    body: targetUrl,
-  });
-
-  await parseSuccessJson(res, "Failed to save short link");
+  await runD1Query(
+    creds,
+    "INSERT INTO links (slug, url, created_at) VALUES (?, ?, ?) ON CONFLICT(slug) DO UPDATE SET url = excluded.url, created_at = excluded.created_at",
+    [slug, targetUrl, Date.now()],
+    "Failed to save short link"
+  );
 }
 
 async function finalizeCreatedLink(slug) {
@@ -284,14 +268,17 @@ async function handleOverwriteConfirm() {
   }
 }
 
-function buildLinkRow(name, creds) {
+function buildLinkRow(row, creds) {
+  const name = String(row.slug);
+  const targetUrl = typeof row.url === "string" ? row.url : "";
+
   const item = document.createElement("li");
   item.className = "link-item";
 
   const label = document.createElement("span");
   label.className = "link-slug mono";
   label.textContent = name;
-  label.title = `${SHORT_ORIGIN}/${name}`;
+  label.title = targetUrl ? `${SHORT_ORIGIN}/${name} → ${targetUrl}` : `${SHORT_ORIGIN}/${name}`;
 
   const actions = document.createElement("div");
   actions.className = "link-actions";
@@ -350,14 +337,12 @@ function buildLinkRow(name, creds) {
     deleteBtn.disabled = true;
 
     try {
-      const delUrl = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/values/${encodeURIComponent(name)}`;
-      const res = await fetch(delUrl, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${creds.apiToken}`,
-        },
-      });
-      await parseSuccessJson(res, "Delete failed");
+      await runD1Query(
+        creds,
+        "DELETE FROM links WHERE slug = ?",
+        [name],
+        "Delete failed"
+      );
       item.remove();
       setStatus(elements.manageStatus, `Deleted /${name}`, "ok");
     } catch (err) {
@@ -383,26 +368,22 @@ async function loadExistingLinks() {
   setStatus(elements.manageStatus, "Loading links...");
 
   try {
-    const listUrl = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/keys?limit=50`;
-    const res = await fetch(listUrl, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${creds.apiToken}`,
-      },
-    });
-    const data = await parseSuccessJson(res, "Failed to list links");
-    const keys = Array.isArray(data.result) ? data.result : [];
+    const results = await runD1Query(
+      creds,
+      "SELECT slug, url, created_at FROM links ORDER BY created_at DESC LIMIT 50",
+      [],
+      "Failed to list links"
+    );
 
-    if (keys.length === 0) {
+    const rows = results
+      .filter((entry) => typeof entry?.slug === "string" && entry.slug.length > 0)
+      .map((entry) => buildLinkRow(entry, creds));
+
+    if (rows.length === 0) {
       elements.linksList.replaceChildren();
       setStatus(elements.manageStatus, "No short links found.");
       return;
     }
-
-    const rows = keys
-      .map((entry) => (typeof entry?.name === "string" ? entry.name : ""))
-      .filter(Boolean)
-      .map((name) => buildLinkRow(name, creds));
 
     elements.linksList.replaceChildren(...rows);
     setStatus(elements.manageStatus, `Showing ${rows.length} link${rows.length === 1 ? "" : "s"}.`);
@@ -417,7 +398,7 @@ async function handleSaveSettings() {
   const creds = readSettingsInputs();
   await chrome.storage.local.set(creds);
   elements.accountId.value = creds.accountId;
-  elements.namespaceId.value = creds.namespaceId;
+  elements.databaseId.value = creds.databaseId;
   elements.apiToken.value = creds.apiToken;
 
   if (!hasCompleteCredentials(creds)) {
@@ -431,7 +412,7 @@ async function handleSaveSettings() {
 async function handleTestConnection() {
   const creds = readSettingsInputs();
   if (!hasCompleteCredentials(creds)) {
-    setStatus(elements.settingsStatus, "Enter Account ID, KV Namespace ID, and API Token.", "error");
+    setStatus(elements.settingsStatus, "Enter Account ID, D1 Database ID, and API Token.", "error");
     return;
   }
 
@@ -439,14 +420,7 @@ async function handleTestConnection() {
   setStatus(elements.settingsStatus, "Testing connection...");
 
   try {
-    const testUrl = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/keys?limit=10`;
-    const res = await fetch(testUrl, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${creds.apiToken}`,
-      },
-    });
-    await parseSuccessJson(res, "Connection failed");
+    await runD1Query(creds, "SELECT 1 AS ok FROM links LIMIT 1", [], "Connection failed");
     setStatus(elements.settingsStatus, "Connection OK", "ok");
   } catch (err) {
     setStatus(elements.settingsStatus, err.message || "Connection failed.", "error");
@@ -473,7 +447,7 @@ async function populateActiveTabUrl() {
 async function init() {
   const creds = await getStoredCredentials();
   elements.accountId.value = creds.accountId;
-  elements.namespaceId.value = creds.namespaceId;
+  elements.databaseId.value = creds.databaseId;
   elements.apiToken.value = creds.apiToken;
 
   if (!hasCompleteCredentials(creds)) {

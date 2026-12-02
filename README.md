@@ -2,8 +2,8 @@
 
 Private, $0/month, abuse-resistant URL shortener at `https://s.egodevnull.com`:
 
-- **Public Read-Only Redirect Service (`pages/`)**: Cloudflare Pages + `_worker.js` + KV (`LINKS`). Exposes no write endpoints; validates slugs before reading KV; returns `302` with `X-Robots-Tag: noindex, nofollow`.
-- **Local-Only Chrome Extension (`extension/`)**: Unpublished Manifest V3 popup that creates, lists, and deletes short links directly via the Cloudflare KV REST API using a scoped token stored in `chrome.storage.local`.
+- **Public Read-Only Redirect Service (`pages/`)**: Cloudflare Pages + `_worker.js` + D1 (`DB`). Exposes no write endpoints; validates slugs before querying D1; returns `302` with `X-Robots-Tag: noindex, nofollow` and instant read-after-write consistency.
+- **Local-Only Chrome Extension (`extension/`)**: Unpublished Manifest V3 popup that creates, lists (newest first), and deletes short links directly via the Cloudflare D1 REST API using a scoped token stored in `chrome.storage.local`.
 
 ## Local Development & Tests
 
@@ -14,16 +14,22 @@ npm test
 
 ## Deployment & Setup Runbook
 
-### 1. Authenticate Wrangler & Create KV Namespace
+### 1. Authenticate Wrangler, Create D1 Database & Apply Schema
 
 ```bash
 npx wrangler login
-npx wrangler kv namespace create LINKS
+npx wrangler d1 create egodevnull-links --location=weur
 ```
 
-Copy the returned `id` into `pages/wrangler.toml` (replacing `REPLACE_WITH_KV_NAMESPACE_ID`). Note your Account ID (`npx wrangler whoami`) and KV Namespace ID.
+Copy the returned `database_id` into `pages/wrangler.toml` (replacing `REPLACE_WITH_D1_DATABASE_ID`), then create the `links` table:
 
-> Tip: To look up your KV Namespace ID later, run `npx wrangler kv namespace list`, check **Storage & Databases → KV** in the Cloudflare Dashboard, or read `id` in `pages/wrangler.toml`.
+```bash
+cd pages && npx wrangler d1 execute egodevnull-links --remote --file=schema.sql
+```
+
+Note your Account ID (`npx wrangler whoami`) and D1 Database ID.
+
+> Tip: To look up your D1 Database ID later, run `npx wrangler d1 list`, check **Storage & Databases → D1 SQL Database** in the Cloudflare Dashboard, or read `database_id` in `pages/wrangler.toml`.
 
 ### 2. Create & Deploy Cloudflare Pages Project
 
@@ -31,6 +37,8 @@ Copy the returned `id` into `pages/wrangler.toml` (replacing `REPLACE_WITH_KV_NA
 npx wrangler pages project create egodevnull-shortener --production-branch=main
 npm run deploy
 ```
+
+*(If you're upgrading an existing Pages project from KV, just run `npm run deploy` after updating `pages/wrangler.toml`, and optionally delete the old `LINKS` KV namespace once D1 is verified.)*
 
 ### 3. Bind `s.egodevnull.com` (Order Matters to Avoid 522 Errors)
 
@@ -49,21 +57,20 @@ npm run deploy
 ### 4. Create Scoped Cloudflare API Token
 
 1. Cloudflare Dashboard → **My Profile → API Tokens → Create Token → Create Custom Token**.
-2. **Permissions**: `Account` → `Workers KV Storage` → `Edit`.
+2. **Permissions**: `Account` → `D1` → `Edit`.
 3. **Account Resources**: Include only your specific account.
-4. **TTL (Recommended)**: Set a **1-year expiration**. Expiring or rotating this token never affects existing `s.egodevnull.com/*` redirects (the Pages Worker reads KV via its binding, not this token).
+4. **TTL (Recommended)**: Set a **1-year expiration**. Expiring or rotating this token never affects existing `s.egodevnull.com/*` redirects (the Pages Worker reads D1 via its binding, not this token).
 5. Copy the generated token.
 
 ### 5. Install & Configure the Local Chrome Extension
 
 1. Open `chrome://extensions` in Chrome.
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the `extension/` folder.
-4. Click the extension icon, open **Cloudflare Settings**, enter your **Account ID**, **KV Namespace ID**, and **API Token**, click **Save Settings**, then **Test Connection**.
+2. Enable **Developer mode** (top right) and click **Load unpacked** → select `extension/` (or click **Reload** if already loaded).
+3. Click the extension icon, open **Cloudflare Settings**, enter your **Account ID**, **D1 Database ID**, and **API Token**, click **Save Settings**, then **Test Connection**.
 
 ### 6. Smoke Test
 
-1. Shorten a URL (e.g., slug `test`) using the extension.
+1. Shorten a URL (e.g., slug `test`) using the extension — it should resolve immediately with zero propagation delay.
 2. Verify `curl -i https://s.egodevnull.com/test` returns `302` with `Location` and `X-Robots-Tag: noindex, nofollow`.
 3. Verify `curl -i https://s.egodevnull.com/robots.txt` returns `Disallow: /`.
 4. Verify `curl -i -X POST https://s.egodevnull.com/test` returns `405`.

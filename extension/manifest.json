@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "s.egodevnull.com Shortener",
   "version": "1.0.0",
-  "description": "Private URL shortener for s.egodevnull.com backed by Cloudflare KV.",
+  "description": "Private URL shortener for s.egodevnull.com backed by Cloudflare D1.",
   "permissions": [
     "activeTab",
     "storage"

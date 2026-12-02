@@ -7,10 +7,22 @@ function createMockEnv(store = {}) {
   return {
     calls,
     env: {
-      LINKS: {
-        async get(key) {
-          calls.push(key);
-          return Object.hasOwn(store, key) ? store[key] : null;
+      DB: {
+        prepare(sql) {
+          return {
+            bind(...params) {
+              return {
+                async first() {
+                  calls.push({ sql, params });
+                  const slug = params[0];
+                  if (!Object.hasOwn(store, slug)) {
+                    return null;
+                  }
+                  return { url: store[slug] };
+                },
+              };
+            },
+          };
         },
       },
     },
@@ -55,7 +67,7 @@ describe("Cloudflare Pages redirect worker", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("redirects GET /demo to the KV target with no-store and X-Robots-Tag", async () => {
+  it("redirects GET /demo to the D1 target with no-store and X-Robots-Tag", async () => {
     const { env, calls } = createMockEnv({ demo: "https://example.com/page?a=1" });
     const res = await worker.fetch(makeRequest("/demo"), env);
 
@@ -64,7 +76,8 @@ describe("Cloudflare Pages redirect worker", () => {
     assert.equal(res.headers.get("Cache-Control"), "no-store");
     assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
     assert.equal(await res.text(), "");
-    assert.deepEqual(calls, ["demo"]);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].params, ["demo"]);
   });
 
   it("resolves trailing slash GET /demo/ cleanly", async () => {
@@ -74,7 +87,8 @@ describe("Cloudflare Pages redirect worker", () => {
     assert.equal(res.status, 302);
     assert.equal(res.headers.get("Location"), "https://example.com/trailing");
     assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
-    assert.deepEqual(calls, ["demo"]);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].params, ["demo"]);
   });
 
   it("handles HEAD /demo with 302, Location header, and empty body", async () => {
@@ -86,7 +100,8 @@ describe("Cloudflare Pages redirect worker", () => {
     assert.equal(res.headers.get("Cache-Control"), "no-store");
     assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
     assert.equal(await res.text(), "");
-    assert.deepEqual(calls, ["demo"]);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].params, ["demo"]);
   });
 
   it("returns 404 with X-Robots-Tag for missing valid slugs", async () => {
@@ -95,10 +110,11 @@ describe("Cloudflare Pages redirect worker", () => {
 
     assert.equal(res.status, 404);
     assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
-    assert.deepEqual(calls, ["nonexistent"]);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].params, ["nonexistent"]);
   });
 
-  it("fast-fails invalid slugs with 404 without calling env.LINKS.get", async () => {
+  it("fast-fails invalid slugs with 404 without querying D1", async () => {
     const invalidPaths = [
       "/wp-login.php",
       "/.env",
@@ -113,7 +129,7 @@ describe("Cloudflare Pages redirect worker", () => {
 
       assert.equal(res.status, 404, `Expected 404 for ${path}`);
       assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow");
-      assert.equal(calls.length, 0, `Expected 0 KV reads for ${path}`);
+      assert.equal(calls.length, 0, `Expected 0 D1 reads for ${path}`);
     }
   });
 
@@ -129,7 +145,7 @@ describe("Cloudflare Pages redirect worker", () => {
     }
   });
 
-  it("returns 500 rather than redirecting for unsafe or self-looping KV targets", async () => {
+  it("returns 500 rather than redirecting for unsafe or self-looping D1 targets", async () => {
     const badTargets = {
       xss: "javascript:alert(1)",
       dataurl: "data:text/html,<script>alert(1)</script>",

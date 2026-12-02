@@ -79,11 +79,11 @@ export function validateSlug(rawSlug) {
 }
 
 /**
- * Builds the Cloudflare KV namespace REST API base URL.
+ * Builds the Cloudflare D1 REST API query endpoint URL.
  * @param {string} accountId
- * @param {string} namespaceId
+ * @param {string} databaseId
  * @returns {string}
  */
-export function kvBaseUrl(accountId, namespaceId) {
-  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/storage/kv/namespaces/${encodeURIComponent(namespaceId)}`;
+export function d1QueryUrl(accountId, databaseId) {
+  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}/query`;
 }

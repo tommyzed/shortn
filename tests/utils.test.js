@@ -4,8 +4,8 @@ import {
   ALPHABET,
   SHORT_ORIGIN,
   SLUG_REGEX,
+  d1QueryUrl,
   generateSlug,
-  kvBaseUrl,
   validateSlug,
   validateTargetUrl,
 } from "../extension/lib/utils.js";
@@ -87,11 +87,11 @@ describe("extension utils", () => {
     }
   });
 
-  it("kvBaseUrl builds encoded Cloudflare KV namespace URL", () => {
-    const url = kvBaseUrl("acct/1", "ns 2");
+  it("d1QueryUrl builds encoded Cloudflare D1 query endpoint URL", () => {
+    const url = d1QueryUrl("acct/1", "db 2");
     assert.equal(
       url,
-      "https://api.cloudflare.com/client/v4/accounts/acct%2F1/storage/kv/namespaces/ns%202"
+      "https://api.cloudflare.com/client/v4/accounts/acct%2F1/d1/database/db%202/query"
     );
   });
 });

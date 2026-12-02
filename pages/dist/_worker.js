@@ -47,12 +47,16 @@ export default {
       });
     }
 
-    // Validate slug format before hitting KV so scanner traffic does not burn read quota.
+    // Validate slug format before hitting D1 so scanner traffic does not burn read quota.
     if (!SLUG_REGEX.test(slug)) {
       return textResponse("Not Found", 404, isHead);
     }
 
-    const target = await env.LINKS.get(slug);
+    const row = await env.DB
+      .prepare("SELECT url FROM links WHERE slug = ?")
+      .bind(slug)
+      .first();
+    const target = typeof row?.url === "string" ? row.url : "";
     if (!target || !target.trim()) {
       return textResponse("Not Found", 404, isHead);
     }
