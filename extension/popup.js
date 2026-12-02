@@ -290,7 +290,7 @@ function buildLinkRow(name, creds) {
 
   const label = document.createElement("span");
   label.className = "link-slug mono";
-  label.textContent = `s.egodevnull.com/${name}`;
+  label.textContent = name;
   label.title = `${SHORT_ORIGIN}/${name}`;
 
   const actions = document.createElement("div");
@@ -439,7 +439,7 @@ async function handleTestConnection() {
   setStatus(elements.settingsStatus, "Testing connection...");
 
   try {
-    const testUrl = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/keys?limit=1`;
+    const testUrl = `${kvBaseUrl(creds.accountId, creds.namespaceId)}/keys?limit=10`;
     const res = await fetch(testUrl, {
       method: "GET",
       headers: {
