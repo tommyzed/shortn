@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "s.egodevnull.com Shortener",
+  "version": "1.0.0",
+  "description": "Private URL shortener for s.egodevnull.com backed by Cloudflare KV.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://api.cloudflare.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

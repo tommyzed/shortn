@@ -1,0 +1,17 @@
+{
+  "name": "egodevnull-shortener",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "dev": "cd pages && wrangler pages dev",
+    "deploy": "cd pages && wrangler pages deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

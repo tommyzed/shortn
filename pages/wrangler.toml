@@ -1,0 +1,7 @@
+name = "egodevnull-shortener"
+compatibility_date = "2026-12-02"
+pages_build_output_dir = "./dist"
+
+[[kv_namespaces]]
+binding = "LINKS"
+id = "ed778a2306d04ed6a6af6b03e008ef41"
